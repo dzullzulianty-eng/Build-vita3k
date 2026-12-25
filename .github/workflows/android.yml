@@ -40,6 +40,9 @@ jobs:
       - name: Restore Java source from compact archive
         run: gzip -dc app/src/main/java/com/horror/hospital/MainActivity.java.gz > app/src/main/java/com/horror/hospital/MainActivity.java
 
+      - name: Apply mobile performance and lighting optimizations
+        run: patch -p0 --forward --batch < patches/horrorsrs-mobile-performance.patch
+
       - name: Build APK
         run: gradle --no-daemon clean assembleDebug
 
