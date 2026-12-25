@@ -1,0 +1,141 @@
+--- app/src/main/java/com/horror/hospital/MainActivity.java
++++ app/src/main/java/com/horror/hospital/MainActivity.java
+@@ -29,7 +29,7 @@
+ public class MainActivity extends Activity {
+     static final float H = 3.2f;       // tinggi plafon
+     static final float R = 0.3f;       // radius pemain
+-    static final int TINGGI_RENDER = 720; // naikkan ke 1080 jika HP kuat
++    static final int TINGGI_RENDER = 540; // resolusi lebih ringan untuk HP kelas menengah/bawah
+ 
+     volatile float joyX, joyY, yaw, pitch;
+     volatile boolean run, action, hidden, torch = true;
+@@ -228,7 +228,7 @@
+         final float[][] drips = {{0, 8}, {-1.5f, 27}, {1.8f, 44}, {-8, 15}, {8, 35}, {-7, 54}};
+         final Random rnd = new Random(7);
+         final float[] proj = new float[16], view = new float[16], vp = new float[16];
+-        final float[] model = new float[16], lu = new float[16];
++        final float[] model = new float[16], lu = new float[8];
+         float px = 0, pz = 2, oldX, oldZ, eyeHide, walk, time, aspect = 1;
+         long last;
+         int uVP, uModel, uCam, uDir, uTorch, uEm, uL;
+@@ -272,11 +272,14 @@
+                 glass(s * 12, z + 5, 1.6f, 25);
+                 glass(s * (4 + rnd.nextFloat() * 5), z + 2 + rnd.nextFloat() * 6, 1.2f, 14);
+                 puddle(s * (5 + rnd.nextFloat() * 5), z + 3 + rnd.nextFloat() * 4, .7f);
+-                lamp(s * 8, z + 5, rnd.nextInt(3)); // 0 redup, 1 kedip, 2 mati
+             }
+ 
+             // koridor
+-            for (int i = 0; i < 6; i++) lamp(0, 5 + i * 10, i % 3 == 0 ? 0 : 1);
++            // Hanya empat lampu koridor: dua stabil, satu sesekali berkedip, satu mati.
++            lamp(0, 7, 0);
++            lamp(0, 23, 1);
++            lamp(0, 39, 2);
++            lamp(0, 55, 0);
+             table(-2.35f, 14, .45f, 1, .7f, 4);            // brankar
+             box(-2.75f, .78f, 13.05f, -1.95f, .92f, 14.95f, 5);
+             table(2.35f, 37, .45f, 1, .7f, 4);
+@@ -445,7 +448,7 @@
+ 
+         void lamp(float x, float z, int type) {
+             box(x - .75f, H - .08f, z - .18f, x + .75f, H - .01f, z + .18f, 4);
+-            lamps.add(new float[]{x, z, 0, type});
++            lamps.add(new float[]{x, z, 0, type, 0});
+         }
+ 
+         void window(int s, float z) {
+@@ -575,11 +578,15 @@
+         }
+ 
+         float lampPower(float[] l) {
+-            if (l[3] == 2) return 0;
+-            if (Math.hypot(l[0] - gx, l[1] - gz) < 7) return Math.sin(time * 47 + l[1]) > .4 ? .9f : 0;
+-            if (l[3] == 0) return .7f;
+-            double f = Math.sin(time * 29 + l[0] + l[1]) * Math.sin(time * 6.3 + l[1]);
+-            return f > .1 ? 1.2f : f < -.45 ? 0 : .2f;
++            if (l[3] == 2) return 0f; // lampu rusak permanen
++            if (l[3] == 0) return .62f; // lampu stabil dan redup
++
++            // Satu lampu saja berkedip singkat, kira-kira sekali setiap sembilan detik.
++            float phase = (time + l[1] * .071f) % 9.0f;
++            if (phase > 7.15f && phase < 7.24f) return .08f;
++            if (phase > 7.24f && phase < 7.31f) return .48f;
++            if (phase > 7.56f && phase < 7.63f) return .12f;
++            return .68f;
+         }
+ 
+         // ---------- render ----------
+@@ -670,28 +677,34 @@
+             GLES20.glUniform3f(uDir, dx, dy, dz);
+             GLES20.glUniform1f(uTorch, torch || scare > 0 ? 1 : 0);
+ 
+-            // kirim 4 lampu terdekat ke shader
++            // Hitung intensitas sekali per frame dan kirim hanya dua sumber cahaya terdekat.
++            for (float[] l : lamps) l[4] = lampPower(l);
+             long used = 0;
+-            for (int k = 0; k < 4; k++) {
+-                int best = 0;
++            for (int k = 0; k < 2; k++) {
++                int best = -1;
+                 float bd = Float.MAX_VALUE;
+                 for (int i = 0; i < lamps.size(); i++) {
+                     float[] l = lamps.get(i);
+                     float dist = (l[0] - px) * (l[0] - px) + (l[1] - pz) * (l[1] - pz);
+                     if ((used & (1L << i)) == 0 && dist < bd) { bd = dist; best = i; }
+                 }
++                int o = k * 4;
++                if (best < 0) {
++                    lu[o] = px; lu[o + 1] = H; lu[o + 2] = pz; lu[o + 3] = 0f;
++                    continue;
++                }
+                 used |= 1L << best;
+                 float[] l = lamps.get(best);
+-                lu[k * 4] = l[0];
+-                lu[k * 4 + 1] = H - .25f;
+-                lu[k * 4 + 2] = l[1];
+-                lu[k * 4 + 3] = lampPower(l) * 2.2f;
++                lu[o] = l[0];
++                lu[o + 1] = H - .25f;
++                lu[o + 2] = l[1];
++                lu[o + 3] = l[4] * 1.8f;
+             }
+-            GLES20.glUniform4fv(uL, 4, lu, 0);
++            GLES20.glUniform4fv(uL, 2, lu, 0);
+ 
+             Matrix.setIdentityM(model, 0);
+             draw(0, staticCount, 0);
+-            for (float[] l : lamps) draw((int) l[2], 36, lampPower(l));
++            for (float[] l : lamps) draw((int) l[2], 36, l[4]);
+             for (float[] d : doors) {
+                 d[3] += clamp(d[4] * 90 - d[3], -160 * dt, 160 * dt);
+                 Matrix.setIdentityM(model, 0);
+@@ -729,7 +742,7 @@
+ 
+     static final String FS =
+             "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
+-            + "uniform vec3 uCam,uDir;uniform float uTorch,uEm;uniform vec4 uL[4];"
++            + "uniform vec3 uCam,uDir;uniform float uTorch,uEm;uniform vec4 uL[2];"
+             + "varying vec3 vP,vN;varying float vM;"
+             + "float hs(vec3 p){p=fract(p*.3183+.1)*17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}"
+             + "float ns(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);"
+@@ -738,7 +751,7 @@
+             + "void main(){int m=int(vM+.5);"
+             + "if(m==8){gl_FragColor=vec4(vec3(.8,.95,.85)*(.07+uEm),1.);return;}"
+             + "if(m==9){gl_FragColor=vec4(.012,.025,.055,1.);return;}"
+-            + "float g=ns(vP*1.7)*.6+ns(vP*7.)*.3+ns(vP*29.)*.1;"
++            + "float n1=ns(vP*1.7),n2=ns(vP*7.);float g=n1*.65+n2*.35;"
+             + "vec3 c=vec3(.3);float sp=.05,sh=16.;"
+             // lantai keramik kotor & basah
+             + "if(m==0){vec2 t=abs(fract(vP.xz*1.6)-.5);"
+@@ -760,10 +773,10 @@
+             + "else if(m==10){if(hs(vec3(floor(gl_FragCoord.xy*.5),2.))<.2)discard;c=vec3(.72,.75,.7)*(.45+g*.7);}"
+             + "else if(m==11)c=vec3(.006);"
+             // tekstur timbul
+-            + "vec3 N=normalize(normalize(vN)+(vec3(ns(vP*13.),ns(vP*13.+7.),ns(vP*13.+19.))-.5)*(m==7?.06:.35));"
++            + "float bump=g-.5;vec3 N=normalize(normalize(vN)+vec3(bump,bump*.6,-bump*.4)*(m==7?.06:.22));"
+             + "vec3 V=normalize(uCam-vP);vec3 o=c*.035;"
+             // lampu plafon
+-            + "for(int i=0;i<4;i++){vec3 L=uL[i].xyz-vP;float d2=dot(L,L);L=normalize(L);"
++            + "for(int i=0;i<2;i++){vec3 L=uL[i].xyz-vP;float d2=dot(L,L);L=normalize(L);"
+             + "o+=(c*max(dot(N,L),0.)+sp*pow(max(dot(reflect(-L,N),V),0.),sh))"
+             + "*uL[i].w/(1.+.16*d2)*vec3(.72,.86,.72);}"
